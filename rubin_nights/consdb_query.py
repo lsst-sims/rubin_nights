@@ -176,7 +176,7 @@ class ConsDbTap(ConsDb):
         cred.set_password("x-oauth-basic", auth_token)
         self.credential = cred.get("ivo://ivoa.net/sso#BasicAA")
         self.tap = pyvo.dal.TAPService(url, session=self.credential)
-        self.joblist = []
+        self.joblist: list[pyvo.dal.AsyncTAPJob] = []
 
     def __repr__(self) -> str:
         return self.tap.baseurl

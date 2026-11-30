@@ -95,52 +95,34 @@ def day_obs_to_time(day_obs: int | str) -> Time:
         return Time(f"{day_obs}T12:00:00", format="isot", scale="tai")
 
 
-def mjd_to_day_obs(mjd: float) -> int:
+def mjd_to_day_obs(mjd: npt.ArrayLike) -> npt.NDArray[np.int_]:
     """Convert MJD to day_obs integer YYYYMMDD.
-    Deprecated and will be removed.
+    Operates on full array or single row.
 
     Parameters
     ----------
     mjd
         Modified Julian Date to convert to day_obs integer YYYYMMDD.
-
-    Returns
-    -------
-    day_obs : `int`
-        Day_obs integer YYYYMMDD.
-
-
-    Examples
-    --------
-    Convert a pandas dataframe column of MJD values to ``day_obs`` values:
-
-    >>> visits["day_obs"] = visits["mjd_col"].apply(mjd_to_dayobs)
-    """
-    mjdfloor = Time(np.floor(mjd - 0.5) + 0.5, format="mjd", scale="tai")
-    return day_obs_str_to_int(mjdfloor.isot.split("T")[0])
-
-
-def mjd_to_day_obs_array(mjd: npt.ArrayLike) -> npt.NDArray[np.int_]:
-    """Convert MJD to day_obs integer YYYYMMDD, as an array.
-
-    Parameters
-    ----------
-    mjd
-        Modified Julian Date to convert to day_obs integer YYYYMMDD.
+        Ignores TAI/UTC, but we shouldn't have observations close enough
+        to noon to make a difference (37s).
 
     Returns
     -------
     day_obs : `np.ndarray( dtype=`int`)`
-
-    Examples
-    --------
-    Pass an array or pandas dataframe column to convert to `day_obs` values.
-
-    >>> visits["day_obs"] = mjd_to_dayobs_array(visits["mjd_col"])
+        Day_obs integer YYYYMMDD.
     """
-    floored = np.floor(np.asarray(mjd) - 0.5) + 0.5
-    times = Time(floored, format="mjd", scale="tai")
-    return np.char.replace(times.isot.astype("U10"), "-", "").astype(int)
+    days = np.floor(np.asarray(mjd, dtype=float) - 0.5).astype("int64")
+    d = np.datetime64("1858-11-17", "D") + days.astype("timedelta64[D]")  # MJD epoch
+    month_start = d.astype("datetime64[M]")
+    year = d.astype("datetime64[Y]").astype(int) + 1970
+    month = month_start.astype(int) % 12 + 1
+    day = (d - month_start).astype(int) + 1
+    return year * 10000 + month * 100 + day
+
+
+def mjd_to_day_obs_array(mjd: npt.ArrayLike) -> npt.NDArray[np.int_]:
+    """Backwards compatible replica of mjd_to_day_obs."""
+    return mjd_to_day_obs(mjd)
 
 
 def day_obs_list(t_start: Time, t_end: Time) -> list[int]:
