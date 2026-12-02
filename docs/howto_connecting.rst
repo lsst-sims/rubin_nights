@@ -71,8 +71,9 @@ see :ref:`howto_connecting_async` for the asynchronous equivalents.
         "consdb_tap":    <ConsDbTap>,
         "efd":           <InfluxQueryClient for efd>,
         "obsenv":        <InfluxQueryClient for lsst.obsenv>,
-        "pp":            <InfluxQueryClient for lsst.prompt>,
-        "too":           <InfluxQueryClient for lsst.scimma, or None>,
+        "prompt":        <InfluxQueryClient for lsst.prompt>,
+        "pp":            <same client as "prompt"; legacy key>,
+        "too":           <InfluxQueryClient for lsst.scimma>,
         "narrative_log": <NarrativeLogClient>,
         "exposure_log":  <ExposureLogClient>,
         "night_report":  <NightReportClient>,
@@ -93,12 +94,51 @@ that matches the site you choose.
     # Connect to the USDF development environment instead
     endpoints_dev = connections.get_clients(tokenfile=tokenfile, site="usdf-dev")
 
-.. note::
+.. _howto_connecting_influx:
 
-    On ``usdf-dev`` the EFD clients cannot fetch their credentials from repertoire
-    with a usdf-dev token. Instead, they fall back to the ``EFDAUTH`` environment
-    variable, which should point to a JSON file of InfluxDB credentials
-    (see :ref:`howto_efd_credentials`).
+Which InfluxDB is used
+----------------------
+
+The ``site`` controls which RSP services (ConsDB, logs) the clients connect to,
+and which repertoire discovery service the InfluxDB credentials are fetched from.
+The InfluxDB databases themselves (``efd``, ``lsst.obsenv``, ``lsst.prompt``
+and ``lsst.scimma``) are chosen separately:
+
+* For every site other than ``"base"``, :func:`~connections.get_clients` first
+  tries the **usdf-prod** InfluxDBs, which are now the preferred databases.
+  The credentials for these are fetched from repertoire at ``site``, so a token
+  for that site (for example a usdf-dev token with ``site="usdf-dev"``, or a
+  summit token with ``site="summit"``) is all that is needed.
+* If the usdf-prod EFD can't be reached, a warning is logged and the clients
+  fall back to the InfluxDBs local to ``site`` (for example the summit
+  InfluxDBs when ``site="summit"``, or the usdf-dev InfluxDBs when
+  ``site="usdf-dev"``).
+* At ``"base"``, the base InfluxDBs are always used.
+
+Check ``endpoints["efd"].creds_from`` to see which credentials a client is using.
+
+If you don't need the InfluxDB clients, pass ``no_influx=True`` to
+:func:`~connections.get_clients` to skip them entirely; the ``efd``, ``obsenv``,
+``prompt``, ``pp`` and ``too`` keys are then left out of the returned dictionary.
+
+To override this choice, create the InfluxDB clients yourself with
+:func:`connections.get_influx_clients`. ``repertoire_site`` must match your token,
+while ``influx_site`` selects the InfluxDB deployment to connect to:
+
+.. code-block:: python
+
+    # Use the usdf-dev InfluxDBs rather than the usdf-prod default
+    dev_tokenfile = os.path.join(os.path.expanduser("~"), ".lsst/usdf_dev")
+    influx_clients = connections.get_influx_clients(
+        tokenfile=dev_tokenfile, repertoire_site="usdf-dev", influx_site="usdf-dev"
+    )
+    efd_dev = influx_clients["efd"]
+
+:func:`~connections.get_influx_clients` returns a dictionary with ``efd``,
+``obsenv``, ``prompt`` and ``too`` clients. ``influx_site`` defaults to ``"usdf"``.
+Like :func:`~connections.get_clients`, it accepts ``auth_token`` in place of ``tokenfile``.
+If no RSP token can be found, the clients instead read their credentials from the
+file named by the ``EFDAUTH`` environment variable (see :ref:`howto_efd_credentials`).
 
 Connecting to individual services
 ----------------------------------
