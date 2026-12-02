@@ -229,7 +229,7 @@ class InfluxQueryClientBase:
 
         # There could be multiple options - find self.influx_db
         if self.influx_db not in influx_creds:
-            raise ValueError(f"No credentials available for {self.influx_db}.")
+            raise ValueError(f"No credentials available for {self.influx_db} from {creds_service}.")
 
         db_creds = influx_creds[self.influx_db]
         auth = (db_creds["username"], db_creds["password"])
@@ -239,7 +239,7 @@ class InfluxQueryClientBase:
         return url, auth
 
     def __repr__(self) -> str:
-        return f"{self.influx_db} at {self.url}"
+        return f"{self.db_name} at {self.url}"
 
     def _to_dataframe(self, response: dict) -> pd.DataFrame:
         """Convert an InfluxDB response to a dataframe.

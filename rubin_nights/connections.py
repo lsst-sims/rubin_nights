@@ -7,7 +7,14 @@ from .influx_query import InfluxQueryClient
 from .logging_query import ExposureLogClient, NarrativeLogClient, NightReportClient
 from .reference_values import API_ENDPOINTS
 
-__all__ = ["get_access_token", "get_clients", "close_clients", "usdf_s3_env", "usdf_lfa"]
+__all__ = [
+    "get_access_token",
+    "get_clients",
+    "get_influx_clients",
+    "close_clients",
+    "usdf_s3_env",
+    "usdf_lfa",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +109,7 @@ def get_clients(
     tokenfile: str | None = None,
     site: str | None = None,
     auth_token: str | None = None,
+    no_influx: bool = False,
 ) -> dict:
     """Return a wide set of site-specific client connections.
 
@@ -118,18 +126,24 @@ def get_clients(
         The authentication token itself.
         If not None, this will override any tokenfile argument.
         Useful in services running behind Gafaelfawr authentication.
+    no_influx
+        Flag that if True, does not try to connect to InfluxDb
+        endpoints. Credential fetching for influx is a bit more
+        complex than for the other clients so this enables skipping entirely.
 
     Returns
     -------
     endpoints : `dict`
-        Dictionary with `efd`, `obsenv`, `sasquatch`,
-        `narrative_log`, `exposure_log`, `night_log`, and `consdb`
-        connection information.
+        Dictionary with `consdb`, `consdb_tap`,
+        `narrative_log`, `exposure_log`, `night_report`, and
+        `efd`, `obsenv`, `prompt`, `too`
+        connection clients.
 
     Note
     ----
-    The authentication token required to access the log services
-    is an RSP token, and is RSP site-specific (including usdf vs usdf-dev).
+    The authentication token required to access the services
+    is an RSP/ingress/Gafaelfawr token and is RSP site-specific
+    (including usdf vs usdf-dev).
     For users outside the RSP, a token can be created as described in
     https://rsp.lsst.io/v/usdfprod/guides/auth/creating-user-tokens.html
     """
@@ -175,50 +189,34 @@ def get_clients(
     consdb_query = ConsDbFastAPI(api_base, auth_token=token)
     consdb_tap = ConsDbTap(api_base, auth_token=token)
 
-    # From the summit, we generally want to try USDF first for EFD
-    if site == "summit":
-        efd_client = InfluxQueryClient("usdf", db_name="efd", repertoire_site=site, auth_token=token)
-        obsenv_client = InfluxQueryClient(
-            "usdf", db_name="lsst.obsenv", repertoire_site=site, auth_token=token
-        )
-        pp_client = InfluxQueryClient("usdf", db_name="lsst.prompt", repertoire_site=site, auth_token=token)
-        # Note that lsst.scimma is not yet available anywhere at USDF.
-        # too_client = InfluxQueryClient("usdf", db_name="lsst.scimma",
-        # repertoire_site=site, auth_token=token)
-        # And check that the connection is up and active
-        try:
-            efd_client.get_topics()
-        except KeyError:
-            logger.warning("EFD service not available from USDF. Falling back to summit.")
-            efd_client = InfluxQueryClient("summit", db_name="efd", repertoire_site=site, auth_token=token)
-            obsenv_client = InfluxQueryClient(
-                "summit", db_name="lsst.obsenv", repertoire_site=site, auth_token=token
-            )
-            pp_client = InfluxQueryClient(
-                "summit", db_name="lsst.prompt", repertoire_site=site, auth_token=token
-            )
-        # Always connect to lsst.scimma at summit until available at USDF.
-        too_client = InfluxQueryClient(
-            "summit", db_name="lsst.scimma", repertoire_site=site, auth_token=token
-        )
+    endpoints = {
+        "api_base": api_base,
+        "consdb": consdb_query,
+        "consdb_tap": consdb_tap,
+        "narrative_log": narrative_log,
+        "exposure_log": exposure_log,
+        "night_report": night_report,
+    }
 
-    elif site == "usdf-dev":
-        # Note that usdf-dev has EMPTY influx db tables at present, and
-        # does not have a usdf-prod repertoire entry, and we
-        # cannot cross-authenticate using a usdf token.
-        # So on usdf-dev, let's force a fallback to EFDAUTH env variable.
-        # This means EFDAUTH should point to a json file on disk.
-        efd_client = InfluxQueryClient("usdf", db_name="efd")
-        obsenv_client = InfluxQueryClient("usdf", db_name="lsst.obsenv")
-        pp_client = InfluxQueryClient("usdf", db_name="lsst.prompt")
-        too_client = None
+    if not no_influx:
+        if site == "base":
+            # At 'base', connect to base.
+            influx_clients = get_influx_clients(influx_site=site, auth_token=token, repertoire_site=site)
 
-    # Anywhere else, the site is generally the one to use.
-    else:
-        efd_client = InfluxQueryClient(site, db_name="efd", repertoire_site=site, auth_token=token)
-        obsenv_client = InfluxQueryClient(site, db_name="lsst.obsenv", repertoire_site=site, auth_token=token)
-        pp_client = InfluxQueryClient(site, db_name="lsst.prompt", repertoire_site=site, auth_token=token)
-        too_client = InfluxQueryClient(site, db_name="lsst.scimma", repertoire_site=site, auth_token=token)
+        else:
+            # At any site other than base, first try to connect to usdf (prod):
+            influx_clients = get_influx_clients(influx_site="usdf", auth_token=token, repertoire_site=site)
+            # And test that the connection is working
+            # (we have a live connection to usdf)
+            try:
+                influx_clients["efd"].get_topics()
+            except KeyError:
+                logger.warning("Influx service not available from USDF. Falling back to local site.")
+                # Instead of usdf, try to connect to local influxdb.
+                influx_clients = get_influx_clients(influx_site=site, auth_token=token, repertoire_site=site)
+
+        endpoints.update(influx_clients)
+        endpoints["pp"] = endpoints["prompt"]  # legacy - to be deprecated
 
     # Be extra helpful with environment variables if using USDF for LFA
     if "usdf" in site:
@@ -229,20 +227,7 @@ def get_clients(
             # Use shared RUBIN_SIM_DATA_DIR
             os.environ["RUBIN_SIM_DATA_DIR"] = "/sdf/data/rubin/shared/rubin_sim_data"
 
-    endpoints = {
-        "api_base": api_base,
-        "efd": efd_client,
-        "obsenv": obsenv_client,
-        "pp": pp_client,
-        "too": too_client,
-        "consdb": consdb_query,
-        "consdb_tap": consdb_tap,
-        "narrative_log": narrative_log,
-        "exposure_log": exposure_log,
-        "night_report": night_report,
-    }
     logger.info(f"Endpoint base url: {endpoints['api_base']}")
-
     return endpoints
 
 
@@ -252,6 +237,79 @@ def close_clients(endpoints: dict) -> None:
             # Skip the api_base string
             continue
         client.close()
+
+
+def get_influx_clients(
+    influx_site: str = "usdf",
+    tokenfile: str | None = None,
+    repertoire_site: str | None = None,
+    auth_token: str | None = None,
+) -> dict[str, InfluxQueryClient]:
+    """Return a set of connections to various influx databases.
+
+    Generally called from get_clients.
+
+    Parameters
+    ----------
+    influx_site
+        The credentials for influx databases are generally fetched from
+        repertoire at the repertoire_site.
+        However, repertoire can house multiple influx database credentials
+        (such as hosting usdf-prod creds at the summit, etc).
+        The default is to use usdf-prod.
+    tokenfile
+        Path to the RSP tokenfile. See also `get_access_token`.
+        Can be None if one of other methods to set token will be successful.
+    repertoire_site
+        The RSP location that matches the token.
+    auth_token
+        The authentication token itself.
+        If not None, this will override any tokenfile argument.
+        Useful in services running behind Gafaelfawr authentication.
+
+    Returns
+    -------
+    influx_endpoints : `dict`
+        Dictionary with `efd`, `obsenv`, `prompt`, `too`
+        connection clients.
+    """
+    # For more information on rubin tokens see DMTN-234.
+    # For information on scopes, see DMTN-235.
+    if auth_token is not None:
+        # Override and use provided token as-is.
+        token = auth_token
+    else:
+        # Set up authentication
+        token = get_access_token(tokenfile)
+
+    if token is None or token == "":
+        logger.warning("No RSP token found. Try to fall back to EFDAUTH.")
+        efd_client = InfluxQueryClient(influx_site, db_name="efd")
+        obsenv_client = InfluxQueryClient(influx_site, db_name="lsst.obsenv")
+        pp_client = InfluxQueryClient(influx_site, db_name="lsst.prompt")
+        too_client = InfluxQueryClient(influx_site, db_name="lsst.scimma")
+
+    else:
+        # Token is not none, get creds from repertoire.
+        efd_client = InfluxQueryClient(
+            influx_site, db_name="efd", repertoire_site=repertoire_site, auth_token=token
+        )
+        obsenv_client = InfluxQueryClient(
+            influx_site, db_name="lsst.obsenv", repertoire_site=repertoire_site, auth_token=token
+        )
+        pp_client = InfluxQueryClient(
+            influx_site, db_name="lsst.prompt", repertoire_site=repertoire_site, auth_token=token
+        )
+        too_client = InfluxQueryClient(
+            influx_site, db_name="lsst.scimma", repertoire_site=repertoire_site, auth_token=token
+        )
+
+    return {
+        "efd": efd_client,
+        "obsenv": obsenv_client,
+        "prompt": pp_client,
+        "too": too_client,
+    }
 
 
 def usdf_s3_env() -> None:
