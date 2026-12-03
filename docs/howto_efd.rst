@@ -28,8 +28,12 @@ Creating an EFD client
 ----------------------
 
 :func:`~connections.get_clients` creates synchronous clients for the ``efd``,
-``lsst.obsenv`` (``obsenv``), ``lsst.prompt`` (``pp``) and ``lsst.scimma`` (``too``)
-InfluxDB databases. To create a client directly, pass the ``site`` of the InfluxDB,
+``lsst.obsenv`` (``obsenv``), ``lsst.prompt`` (``prompt``, also available as the legacy
+``pp`` key) and ``lsst.scimma`` (``too``) InfluxDB databases, connecting to the
+usdf-prod InfluxDBs by default (see :ref:`howto_connecting_influx`).
+:func:`~connections.get_influx_clients` creates just this set of InfluxDB clients,
+and lets you choose which InfluxDB deployment to use.
+To create a single client directly, pass the ``site`` of the InfluxDB,
 the ``db_name``, and your RSP ``auth_token``:
 
 .. code-block:: python
