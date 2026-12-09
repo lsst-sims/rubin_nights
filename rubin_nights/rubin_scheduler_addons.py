@@ -99,11 +99,11 @@ def add_rubin_scheduler_cols(
             pixel_scale = PLATESCALE
 
         # psf_sigma -> fwhm_geom ("fwhm_second_moment")
-        fwhm_geom = visits[psf_col] * SIGMA_TO_FWHM * pixel_scale
+        fwhm_geom = visits[psf_col].astype(float) * SIGMA_TO_FWHM * pixel_scale
         # fwhm_geom -> fwhm_eff .. perhaps incorrect for rubin + PSF model
         fwhm_eff_geom = SeeingModel.fwhm_geom_to_fwhm_eff(fwhm_geom)
         # n_eff -> fwhm_eff
-        fwhm_eff = np.sqrt(visits[psf_area_col] / 2.266) * pixel_scale
+        fwhm_eff = np.sqrt(visits[psf_area_col].astype(float) / 2.266) * pixel_scale
 
         sev = SysEngVals()
         wavelen_corrections = np.zeros(len(visits), float)
@@ -125,8 +125,11 @@ def add_rubin_scheduler_cols(
             # donut_blur (especially in y band) can be larger than fwhm
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=RuntimeWarning)
-                idiq_donut_blur = np.sqrt(fwhm_geom**2 - visits.donut_blur_fwhm**2 + CAM_FWHM**2)
-                atm_fwhm_donut_blur = np.sqrt(visits.donut_blur_fwhm**2 - CAM_FWHM**2)
+                # Sometimes donut blur fails but if it all fails, then
+                # the lines following crash (can't sqrt all nan number?)
+                donut_blur_fwhm = visits.donut_blur_fwhm.astype(float)
+                idiq_donut_blur = np.sqrt(fwhm_geom**2 - donut_blur_fwhm**2 + CAM_FWHM**2)
+                atm_fwhm_donut_blur = np.sqrt(donut_blur_fwhm**2 - CAM_FWHM**2)
                 atm_fwhm_aos_cam = np.sqrt(fwhm_geom**2 - idiq_aos_cam**2)
             atm_500_zenith = atm_fwhm_aos_cam / wavelen_corrections / airmass_corrections
             atm_500_zenith_donut_blur = atm_fwhm_donut_blur / wavelen_corrections / airmass_corrections
